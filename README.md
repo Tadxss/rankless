@@ -1,5 +1,7 @@
 # Rankless
 
+**Live:** [rankless.vercel.app](https://rankless.vercel.app)
+
 **You are not a class. You are what you equip.**
 
 Rankless is a turn-based idle RPG prototype. There's no class you pick at character creation —
@@ -22,6 +24,11 @@ React + TypeScript + Vite, Tailwind CSS, Framer Motion for animation, Zustand (w
 npm install
 npm run dev
 ```
+
+## Deployment
+
+Hosted on Vercel, connected to this repo — pushes to `develop` auto-deploy. To deploy manually
+from a local checkout: `npx vercel --prod`.
 
 ## Scripts
 
