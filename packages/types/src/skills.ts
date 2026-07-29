@@ -8,6 +8,14 @@ export type EffectType =
   | 'dot'
   | 'hot'
   | 'debuff'
+  | 'crit_chance_buff'
+  | 'crit_multiplier_buff'
+  | 'attack_speed_buff'
+  // Reserved for genuinely non-combat-stat flavor later (per PLAN.MD's broader vision) —
+  // nothing in starterSkills currently uses this. Crit chance/multiplier and attack speed used
+  // to be lumped into 'utility' and were mechanically inert everywhere in combat.ts as a result;
+  // they were split into their own concrete types above specifically so they'd have a real,
+  // testable mechanical effect instead of being flavor text with a percentage attached.
   | 'utility';
 
 export interface SkillEffect {
@@ -27,8 +35,28 @@ export interface SkillDefinition {
   uniqueEffectFlag?: boolean;
   uniqueEffectDescription?: string;
   balanceNotes?: string;
+  // Marks a skill as an always-on background buff rather than an action the player takes — it
+  // auto-applies for the whole encounter the moment it's equipped and never appears as a
+  // clickable action (see combat.ts's isPassiveSkill/buildPassiveActiveEffects). This can't be
+  // inferred from `effects` alone: Grit and Quick Jab have the exact same effect shape (a single
+  // unconditional attack_buff, no procChance) but only Grit is meant to be passive — Quick Jab is
+  // the active starter attack. Only set on skills whose flavor text explicitly says "passive."
+  isPassive?: boolean;
 }
 
+// Design rule (added after an audit found real same-tier dominance — e.g. Piercing Shot beating
+// Spark Burst on every axis — and an entire category of skills, the old 'utility' effects, that
+// were mechanically inert regardless of their stated %): no two skills, especially same-tier
+// ones, may differ *only* by the magnitude of an otherwise-identical single effect (same type,
+// same procChance/duration shape). Every skill needs a genuine identity — a different effect
+// combination, a real trade-off (bigger hit but lower reliability; guaranteed-but-passive vs.
+// proc-based-but-strong; a downside per PLAN.MD §4's Downside axis), or a distinct role — not
+// just a bigger number than its tier-mate. Within a tier, prefer covering distinct archetypes
+// (pure damage, pure defense, sustain, debuff/dot, crit-focused, speed-focused, offense/defense
+// hybrid, sustain hybrid) over piling up near-identical single-effect skills. This is checked
+// automatically by packages/types/src/skills.test.ts — run it (or the full suite) after adding
+// or retuning any skill, per PLAN.MD §8's call to use the scoring framework as a lint, not just
+// documentation.
 export const starterSkills: SkillDefinition[] = [
   {
     id: 'quick-jab',
@@ -57,6 +85,7 @@ export const starterSkills: SkillDefinition[] = [
       },
     ],
     balanceNotes: 'Simple defensive starter skill.',
+    isPassive: true,
   },
   {
     id: 'minor-poison',
@@ -81,12 +110,13 @@ export const starterSkills: SkillDefinition[] = [
     description: 'Adds a small crit chance bonus.',
     effects: [
       {
-        type: 'utility',
+        type: 'crit_chance_buff',
         magnitude: 3,
         description: '+3% crit chance, passive',
       },
     ],
-    balanceNotes: 'Low-risk utility starter.',
+    balanceNotes: 'Low-risk crit-focused starter passive.',
+    isPassive: true,
   },
   {
     id: 'guarding-grip',
@@ -117,6 +147,7 @@ export const starterSkills: SkillDefinition[] = [
       },
     ],
     balanceNotes: 'Lower-magnitude passive counterpart to Quick Jab.',
+    isPassive: true,
   },
   {
     id: 'bandage-wrap',
@@ -169,15 +200,16 @@ export const starterSkills: SkillDefinition[] = [
     id: 'keen-eye',
     name: 'Keen Eye',
     tier: 'D',
-    description: 'Sharpens focus on an opening.',
+    description: 'Sharpens reflexes for a faster follow-through.',
     effects: [
       {
-        type: 'utility',
-        magnitude: 4,
-        description: '+4% crit chance, passive',
+        type: 'attack_speed_buff',
+        magnitude: 3,
+        description: '+3% attack speed, passive',
       },
     ],
-    balanceNotes: 'Passive crit alternative to Sure Step.',
+    balanceNotes: 'Passive attack-speed counterpart to Sure Step\'s passive crit chance — same D-tier cost profile, different stat to invest in, not a strictly-better duplicate.',
+    isPassive: true,
   },
   {
     id: 'vampiric-strike',
@@ -214,16 +246,16 @@ export const starterSkills: SkillDefinition[] = [
     id: 'spark-burst',
     name: 'Spark Burst',
     tier: 'C',
-    description: 'A straightforward offensive burst.',
+    description: 'A quick, reliable jolt rather than a heavy blow.',
     effects: [
       {
         type: 'damage',
         magnitude: 10,
-        procChance: 15,
+        procChance: 28,
         description: '+10% damage',
       },
     ],
-    balanceNotes: 'Simple offensive burst.',
+    balanceNotes: 'The reliable/low-ceiling pick vs. Piercing Shot\'s burst/low-reliability — higher expected value over many turns, but never a big single hit.',
   },
   {
     id: 'stonewall',
@@ -238,6 +270,7 @@ export const starterSkills: SkillDefinition[] = [
       },
     ],
     balanceNotes: 'Dependable defensive staple.',
+    isPassive: true,
   },
   {
     id: 'tidal-rush',
@@ -246,13 +279,13 @@ export const starterSkills: SkillDefinition[] = [
     description: 'Adds tempo through a short attack-speed effect.',
     effects: [
       {
-        type: 'utility',
-        magnitude: 6,
-        procChance: 20,
-        description: '+6% attack speed equivalent',
+        type: 'attack_speed_buff',
+        magnitude: 5,
+        procChance: 28,
+        description: '+5% attack speed',
       },
     ],
-    balanceNotes: 'Utility skill for tempo pressure.',
+    balanceNotes: 'The reliable/lower-magnitude speed pick vs. Swift Strikes\' bigger-but-less-consistent burst.',
   },
   {
     id: 'second-wind',
@@ -280,11 +313,11 @@ export const starterSkills: SkillDefinition[] = [
         type: 'debuff',
         magnitude: 8,
         durationTicks: 2,
-        procChance: 18,
+        procChance: 25,
         description: 'Lowers enemy defense by 8% for 2 ticks',
       },
     ],
-    balanceNotes: 'Lower-magnitude, lower-proc alternative to Guard Break.',
+    balanceNotes: 'The reliable/lower-magnitude debuff vs. Guard Break\'s bigger-but-less-consistent weaken.',
   },
   {
     id: 'piercing-shot',
@@ -294,12 +327,12 @@ export const starterSkills: SkillDefinition[] = [
     effects: [
       {
         type: 'damage',
-        magnitude: 12,
-        procChance: 18,
-        description: '+12% damage',
+        magnitude: 14,
+        procChance: 15,
+        description: '+14% damage',
       },
     ],
-    balanceNotes: 'Slightly higher-magnitude, lower-proc alternative to Spark Burst.',
+    balanceNotes: 'The burst/low-reliability pick vs. Spark Burst\'s reliable/low-ceiling — bigger hits when it lands, but procs less often; neither strictly beats the other.',
   },
   {
     id: 'aegis-line',
@@ -324,13 +357,13 @@ export const starterSkills: SkillDefinition[] = [
     description: 'Quickens the pace of the fight.',
     effects: [
       {
-        type: 'utility',
-        magnitude: 7,
-        procChance: 20,
-        description: '+7% attack speed equivalent',
+        type: 'attack_speed_buff',
+        magnitude: 8,
+        procChance: 16,
+        description: '+8% attack speed',
       },
     ],
-    balanceNotes: 'Higher-magnitude tempo option alongside Tidal Rush.',
+    balanceNotes: 'The burst/low-reliability speed pick vs. Tidal Rush\'s reliable/lower-magnitude tempo.',
   },
   {
     id: 'blazing-slash',
@@ -371,6 +404,7 @@ export const starterSkills: SkillDefinition[] = [
       },
     ],
     balanceNotes: 'High-value defensive identity skill.',
+    isPassive: true,
   },
   {
     id: 'rending-hook',
@@ -401,13 +435,13 @@ export const starterSkills: SkillDefinition[] = [
     description: 'Increases crit impact for bursts of pressure.',
     effects: [
       {
-        type: 'utility',
+        type: 'crit_multiplier_buff',
         magnitude: 10,
         procChance: 20,
         description: '+10% crit multiplier',
       },
     ],
-    balanceNotes: 'Offense-focused utility tool.',
+    balanceNotes: 'B-tier\'s crit-multiplier pick — makes crits themselves hit harder, distinct from the crit-chance skills elsewhere in the roster.',
   },
   {
     id: 'ember-step',
@@ -416,14 +450,14 @@ export const starterSkills: SkillDefinition[] = [
     description: 'A short burst of speed and tempo.',
     effects: [
       {
-        type: 'utility',
+        type: 'attack_speed_buff',
         magnitude: 8,
         durationTicks: 3,
         procChance: 20,
-        description: '+8% attack speed equivalent for 3 ticks',
+        description: '+8% attack speed for 3 ticks',
       },
     ],
-    balanceNotes: 'Tempo and reactive burst option.',
+    balanceNotes: 'B-tier\'s speed-focused pick — a real shot at multiple bonus hits, lingering for 3 ticks.',
   },
   {
     id: 'thundering-blow',
@@ -539,16 +573,16 @@ export const starterSkills: SkillDefinition[] = [
     id: 'chain-lightning',
     name: 'Chain Lightning',
     tier: 'A',
-    description: 'A flashy skill with splash pressure.',
+    description: 'A precise, high-voltage strike.',
     effects: [
       {
         type: 'damage',
         magnitude: 12,
         procChance: 20,
-        description: '+12% damage to the current target',
+        description: '+12% damage',
       },
     ],
-    balanceNotes: 'Broad-scope offensive effect.',
+    balanceNotes: 'A-tier\'s pure-damage pick — no hybrid effect, just a clean, straightforward hit for players who want a simple, single-purpose attack skill.',
   },
   {
     id: 'sacred-ward',
@@ -600,14 +634,14 @@ export const starterSkills: SkillDefinition[] = [
     description: 'Boosts crit chance for offensive tempo.',
     effects: [
       {
-        type: 'utility',
+        type: 'crit_chance_buff',
         magnitude: 12,
         durationTicks: 2,
         procChance: 20,
         description: '+12% crit chance for 2 ticks',
       },
     ],
-    balanceNotes: 'High-ceiling offensive tempo.',
+    balanceNotes: 'A-tier\'s pure crit-chance pick — a big temporary spike, distinct from Stormcaller\'s smaller damage+crit hybrid.',
   },
   {
     id: 'falcon-dive',
@@ -666,14 +700,14 @@ export const starterSkills: SkillDefinition[] = [
         description: '+14% damage',
       },
       {
-        type: 'utility',
+        type: 'crit_chance_buff',
         magnitude: 10,
         durationTicks: 2,
         procChance: 20,
         description: '+10% crit chance for 2 ticks',
       },
     ],
-    balanceNotes: 'Damage plus crit-chance hybrid, alternative to Tempest Barrage.',
+    balanceNotes: 'Damage plus crit-chance hybrid — smaller crit bump than Tempest Barrage\'s pure version, but pairs it with guaranteed damage in the same cast.',
   },
   {
     id: 'sacred-mend',
@@ -701,13 +735,13 @@ export const starterSkills: SkillDefinition[] = [
       {
         type: 'damage',
         magnitude: 30,
-        procChance: 25,
+        procChance: 22,
         description: '+30% damage',
       },
     ],
     uniqueEffectFlag: true,
     uniqueEffectDescription: 'Each consecutive proc increases the next proc magnitude by 5%, up to 3 stacks.',
-    balanceNotes: 'High-ceiling offensive identity.',
+    balanceNotes: 'Highest raw magnitude of the S-tier damage skills, rewarding sustained proc chains — its escalation identity, not proc chance, is the payoff (see PLAN.MD §4: S-tier is differentiated by its mandatory unique effect, not by out-scoring every same-tier skill on every axis).',
   },
   {
     id: 'eclipse-barrage',
@@ -757,7 +791,7 @@ export const starterSkills: SkillDefinition[] = [
         description: '+22% damage',
       },
       {
-        type: 'utility',
+        type: 'crit_chance_buff',
         magnitude: 8,
         procChance: 20,
         description: '+8% crit chance',
@@ -765,7 +799,7 @@ export const starterSkills: SkillDefinition[] = [
     ],
     uniqueEffectFlag: true,
     uniqueEffectDescription: 'The next proc after a crit becomes empowered and deals bonus damage.',
-    balanceNotes: 'High-swing offensive finisher.',
+    balanceNotes: 'High-swing offensive finisher — its damage+crit-chance combo directly feeds its unique crit-chain payoff, unlike Stormcaller\'s (A-tier) unrelated pairing.',
   },
   {
     id: 'voidrend',

@@ -5,7 +5,7 @@ import { createDefaultLoadout, type LoadoutSlot, type LoadoutState } from './gam
 
 export type GameStage = 'intro' | 'loadout' | 'battle';
 
-export const AUTO_BATTLE_SPEEDS = [1, 2, 3] as const;
+export const AUTO_BATTLE_SPEEDS = [1, 2, 3, 5, 10] as const;
 export type AutoBattleSpeed = (typeof AUTO_BATTLE_SPEEDS)[number];
 
 interface GameStore {
@@ -15,12 +15,22 @@ interface GameStore {
   gameStage: GameStage;
   isAutoMode: boolean;
   autoSpeed: AutoBattleSpeed;
+  // When on, auto-battle doesn't pause itself on defeat (its normal behavior) — it immediately
+  // retreatAndRetry's the same wave and keeps running, for a fully hands-off loop. See App.tsx's
+  // auto-battle effect.
+  isAutoRetryMode: boolean;
+  // Highest level the milestone-reward popup has already celebrated (see character.ts's
+  // isMilestoneLevel), so a page reload doesn't re-show a reward already granted. Level-keyed
+  // rather than rank-keyed since most milestones (25, 50, 60...) don't correspond to a rank change.
+  highestMilestoneLevel: number;
   setBattle: (updater: BattleState | ((prev: BattleState) => BattleState)) => void;
   setLoadout: (loadout: LoadoutState) => void;
   setSelectionTier: (tier: LoadoutSlot) => void;
   setGameStage: (stage: GameStage) => void;
   setIsAutoMode: (value: boolean | ((prev: boolean) => boolean)) => void;
   setAutoSpeed: (speed: AutoBattleSpeed) => void;
+  setIsAutoRetryMode: (value: boolean | ((prev: boolean) => boolean)) => void;
+  setHighestMilestoneLevel: (level: number) => void;
   resetGame: () => void;
 }
 
@@ -45,6 +55,8 @@ export const useGameStore = create<GameStore>()(
       gameStage: 'intro',
       isAutoMode: false,
       autoSpeed: 1,
+      isAutoRetryMode: false,
+      highestMilestoneLevel: 0,
       setBattle: (updater) =>
         set((state) => ({
           battle: typeof updater === 'function' ? (updater as (prev: BattleState) => BattleState)(state.battle) : updater,
@@ -57,6 +69,11 @@ export const useGameStore = create<GameStore>()(
           isAutoMode: typeof value === 'function' ? (value as (prev: boolean) => boolean)(state.isAutoMode) : value,
         })),
       setAutoSpeed: (autoSpeed) => set({ autoSpeed }),
+      setIsAutoRetryMode: (value) =>
+        set((state) => ({
+          isAutoRetryMode: typeof value === 'function' ? (value as (prev: boolean) => boolean)(state.isAutoRetryMode) : value,
+        })),
+      setHighestMilestoneLevel: (highestMilestoneLevel) => set({ highestMilestoneLevel }),
       resetGame: () =>
         set({
           battle: createInitialBattleState(),
@@ -65,6 +82,8 @@ export const useGameStore = create<GameStore>()(
           gameStage: 'intro',
           isAutoMode: false,
           autoSpeed: 1,
+          isAutoRetryMode: false,
+          highestMilestoneLevel: 0,
         }),
     }),
     {

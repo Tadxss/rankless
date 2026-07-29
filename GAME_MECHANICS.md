@@ -69,13 +69,15 @@ Turn-based, not real-time. Each player action (`resolveBattleTurn` in `src/game/
 
 1. Rolls every effect on the used skill independently against its `procChance` (effects with no
    `procChance` always trigger — that's how "passive" skills work).
-2. Resolves damage as `(tier base + proc'd damage bonus + character attack) × (1 + buff/debuff%) × crit multiplier − enemy defense`.
-   Crit is player-only; enemies never crit.
+2. Resolves damage as `(tier base + proc'd damage bonus + character attack) × (1 + buff/debuff%) × crit multiplier`,
+   then mitigated by enemy defense percentage-wise (`raw × 100/(100+defense)`, floored at 1 —
+   not flat subtraction, which used to let high defense zero out a hit entirely). Crit is
+   player-only; enemies never crit.
 3. Applies any active buffs/debuffs/dots/hots still ticking down from earlier turns
    (`ActiveEffect.remainingTicks`, decremented each turn; an effect with no explicit duration in
    its content data lasts the rest of the encounter).
-4. The enemy retaliates every turn regardless of what you cast — `enemy attack − character defense`,
-   further reduced by any active defense buff.
+4. The enemy retaliates every turn regardless of what you cast — `enemy attack` mitigated the same
+   percentage-wise way against character defense, further reduced by any active defense buff.
 
 ### Character stats & allocation
 

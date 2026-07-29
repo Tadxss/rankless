@@ -21,3 +21,31 @@ body {
 * {
   box-sizing: border-box;
 }
+
+/* Tailwind's Preflight sets `-webkit-appearance: button` on <button> (to keep default focus/
+   click behavior consistent) but never resets it to `none` — that's left to the page. Without
+   this, mobile/WebKit browsers can render native OS button chrome underneath a custom
+   `rounded-*` class, and the native shape's own corner radius visibly fights the larger custom
+   one, reading as the button's corners being "cut." Reset globally rather than adding
+   `appearance-none` to every individual button className — this way no future button can forget
+   it. Confirmed via computed-style inspection (`appearance`/`-webkit-appearance: button`) that
+   this was the actual cause, not a layout/overflow clipping issue. */
+button {
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+/* iOS Safari and other mobile browsers compute `100vh` against the *largest possible* viewport
+   (address bar hidden), not the currently visible one — so `h-screen` (Tailwind's `height:
+   100vh`) can size the app's `overflow-hidden` shell taller than what's actually on screen,
+   clipping content at the bottom with no way to scroll to it (the intro screen's "Awaken"
+   button, for one). `100dvh` is the standard fix — it tracks the *actual* visible viewport as
+   browser chrome shows/hides. Kept as a progressive enhancement (dvh has near-universal support
+   now, but the 100vh rule above stays as the fallback for anything that doesn't understand it).
+   Targets `.h-screen` directly rather than editing every usage, since Tailwind has no built-in
+   way to make a utility class conditional on dvh support in one place. */
+@supports (height: 100dvh) {
+  .h-screen {
+    height: 100dvh;
+  }
+}

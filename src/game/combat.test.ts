@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { starterSkills } from '../../packages/types/src/skills';
 import { createDefaultAllocation, getCharacterStats } from './character';
 import {
   allocateStatPoint,
   createInitialBattleState,
   deallocateStatPoint,
   isBattleOver,
+  isPassiveSkill,
   resolveBattleTurn,
   retreatAndRetry,
   startNextWave,
@@ -42,34 +44,31 @@ describe('resolveBattleTurn', () => {
     expect(next.log.some((entry) => entry.includes('retaliated'))).toBe(true);
   });
 
-  it('awards experience each turn but takes a couple of turns to level up', () => {
+  it('awards experience each turn and levels up once the threshold is reached', () => {
     let state = createInitialBattleState();
-    state = resolveBattleTurn(state, 'quick-jab'); // 20/28
-    expect(state.progression.level).toBe(1);
-    expect(state.progression.experience).toBe(20);
-
-    state = resolveBattleTurn(state, 'quick-jab'); // 40 >= 28 -> level 2, remainder 12
+    state = resolveBattleTurn(state, 'quick-jab'); // 28 >= 28 -> level 2 immediately, remainder 0
     expect(state.progression.level).toBe(2);
-    expect(state.progression.experience).toBe(12);
+    expect(state.progression.experience).toBe(0);
+
+    state = resolveBattleTurn(state, 'quick-jab'); // 28 < 30 (next threshold) -> still level 2
+    expect(state.progression.level).toBe(2);
+    expect(state.progression.experience).toBe(28);
   });
 
   it('grows the XP requirement each level instead of leveling up on every single turn', () => {
     let state = createInitialBattleState();
-    state = resolveBattleTurn(state, 'quick-jab');
-    state = resolveBattleTurn(state, 'quick-jab');
-    // Level 2 at turn 2 (see previous test); threshold grows round(28 * 1.10) = 31.
+    state = resolveBattleTurn(state, 'quick-jab'); // level 2, xp 0, next round(28 * 1.06) = 30
+    state = resolveBattleTurn(state, 'quick-jab'); // xp 28, still level 2
     expect(state.progression.level).toBe(2);
-    expect(state.progression.nextLevelExperience).toBe(31);
+    expect(state.progression.nextLevelExperience).toBe(30);
 
-    state = resolveBattleTurn(state, 'quick-jab');
-    // Level 3 at turn 3 (12 + 20 = 32 >= 31); threshold grows to round(31 * 1.10) = 34.
+    state = resolveBattleTurn(state, 'quick-jab'); // 28 + 28 = 56 >= 30 -> level 3, remainder 26, next round(30 * 1.06) = 32
     expect(state.progression.level).toBe(3);
-    expect(state.progression.nextLevelExperience).toBe(34);
+    expect(state.progression.nextLevelExperience).toBe(32);
 
-    state = resolveBattleTurn(state, 'quick-jab'); // turn 4: 1 + 20 = 21 < 34, no level up
-    state = resolveBattleTurn(state, 'quick-jab'); // turn 5: 41 >= 34 -> level 4, threshold round(34 * 1.10) = 37
+    state = resolveBattleTurn(state, 'quick-jab'); // 26 + 28 = 54 >= 32 -> level 4, remainder 22, next round(32 * 1.06) = 34
     expect(state.progression.level).toBe(4);
-    expect(state.progression.nextLevelExperience).toBe(37);
+    expect(state.progression.nextLevelExperience).toBe(34);
   });
 
   it('is a no-op once the battle is already over', () => {
@@ -79,14 +78,43 @@ describe('resolveBattleTurn', () => {
     expect(next).toBe(state);
   });
 
+  it('grants the base XP rate on a non-boss wave', () => {
+    const state = withoutLeveling(createInitialBattleState());
+    const next = resolveBattleTurn(state, 'quick-jab');
+
+    expect(next.progression.experience).toBe(28);
+    expect(next.log.some((entry) => entry.includes('XP +28'))).toBe(true);
+  });
+
+  it('grants a bigger XP bonus on boss waves (wave 5, 10, 15... per monsters.ts)', () => {
+    const base = withoutLeveling(createInitialBattleState());
+    const bossWaveState = { ...base, wave: 5 };
+    const next = resolveBattleTurn(bossWaveState, 'quick-jab');
+
+    expect(next.progression.experience).toBe(70); // round(28 * 2.5)
+    expect(next.log.some((entry) => entry.includes('XP +70'))).toBe(true);
+  });
+
+  it('switches from geometric to linear XP growth once a threshold reaches the ceiling', () => {
+    const base = createInitialBattleState();
+    const state = { ...base, progression: { ...base.progression, experience: 480, nextLevelExperience: 500 } };
+    const next = resolveBattleTurn(state, 'quick-jab'); // 480 + 28 = 508 >= 500 -> level up, remainder 8
+
+    expect(next.progression.experience).toBe(8);
+    // Linear growth (500 + 40 = 540), not geometric (round(500 * 1.06) = 530) — confirms the
+    // switch actually took effect once the threshold reached the ceiling.
+    expect(next.progression.nextLevelExperience).toBe(540);
+  });
+
   it('adds a proc-chance skill effect on top of base tier damage when it rolls a hit', () => {
     vi.spyOn(Math, 'random').mockReturnValue(0);
     const state = createInitialBattleState();
     const next = resolveBattleTurn(state, 'spark-burst');
 
     // C-tier base (12) + attack (10) + Spark Burst's 10% damage proc (10), crit guaranteed by
-    // the mocked roll (x1.5), then mitigated by enemy defense (4): round(32 * 1.5) - 4 = 44.
-    expect(state.enemy.health - next.enemy.health).toBe(44);
+    // the mocked roll (x1.5) => 48 raw, mitigated by enemy defense (4) via 100/(100+4):
+    // round(48 * 100/104) = 46.
+    expect(state.enemy.health - next.enemy.health).toBe(46);
     expect(next.log.some((entry) => entry.includes('triggers!'))).toBe(true);
   });
 
@@ -95,8 +123,9 @@ describe('resolveBattleTurn', () => {
     const state = createInitialBattleState();
     const next = resolveBattleTurn(state, 'spark-burst');
 
-    // C-tier base (12) + attack (10), no proc, no crit, mitigated by enemy defense (4): 22 - 4 = 18.
-    expect(state.enemy.health - next.enemy.health).toBe(18);
+    // C-tier base (12) + attack (10) = 22 raw, no proc, no crit, mitigated by enemy defense (4)
+    // via 100/(100+4): round(22 * 100/104) = 21.
+    expect(state.enemy.health - next.enemy.health).toBe(21);
     expect(next.log.some((entry) => entry.includes('failed to trigger'))).toBe(true);
   });
 
@@ -180,17 +209,18 @@ describe('effect simulation', () => {
     const turn1 = resolveBattleTurn(seeded, 'minor-poison');
     expect(turn1.player.activeEffects).toHaveLength(1);
     expect(turn1.player.activeEffects[0].remainingTicks).toBe(1);
-    // Enemy attack (10) - character defense (5) = 5, reduced 20% => round(5 * 0.8) = 4.
-    expect(seeded.player.health - turn1.player.health).toBe(4);
+    // Enemy attack (10) mitigated by character defense (5) via 100/(100+5): round(10 * 100/105)
+    // = 10, reduced 20% by the buff => round(10 * 0.8) = 8.
+    expect(seeded.player.health - turn1.player.health).toBe(8);
 
     const turn2 = resolveBattleTurn(turn1, 'minor-poison');
     // A remainingTicks: 2 buff still applies on its second (final) turn before expiring.
     expect(turn2.player.activeEffects).toEqual([]);
-    expect(turn1.player.health - turn2.player.health).toBe(4);
+    expect(turn1.player.health - turn2.player.health).toBe(8);
 
     const turn3 = resolveBattleTurn(turn2, 'minor-poison');
-    // Now expired — full, unreduced mitigated damage: 10 - 5 = 5.
-    expect(turn2.player.health - turn3.player.health).toBe(5);
+    // Now expired — full, unreduced mitigated damage: round(10 * 100/105) = 10.
+    expect(turn2.player.health - turn3.player.health).toBe(10);
   });
 
   it('treats an untimed buff (no durationTicks in content) as lasting the rest of the encounter', () => {
@@ -230,9 +260,10 @@ describe('effect simulation', () => {
 
     const turn1 = resolveBattleTurn(seeded, 'quick-jab');
     // Quick Jab's own attack_buff self-applies (+5%): D-tier base (8) + attack (10) = 18,
-    // buffed to round(18 * 1.05) = 19, mitigated by enemy defense (4) = 15.
-    // Dot: 10% of 100 max HP = 10 bonus damage on top => 15 + 10 = 25.
-    expect(seeded.enemy.health - turn1.enemy.health).toBe(25);
+    // buffed to round(18 * 1.05) = 19, mitigated by enemy defense (4) via 100/(100+4):
+    // round(19 * 100/104) = 18.
+    // Dot: 10% of 100 max HP = 10 bonus damage on top => 18 + 10 = 28.
+    expect(seeded.enemy.health - turn1.enemy.health).toBe(28);
     expect(turn1.enemy.activeEffects).toHaveLength(1);
     expect(turn1.enemy.activeEffects[0].remainingTicks).toBe(1);
     expect(turn1.log.some((entry) => entry.includes('Test Poison') && entry.includes('10 damage'))).toBe(true);
@@ -254,8 +285,9 @@ describe('effect simulation', () => {
     vi.spyOn(Math, 'random').mockReturnValue(0.99);
 
     const turn1 = resolveBattleTurn(seeded, 'quick-jab');
-    // Heal: 10% of 100 max HP = 10 => 60. Retaliation: enemy attack (10) - defense (5) = 5 => 55.
-    expect(turn1.player.health).toBe(55);
+    // Heal: 10% of 100 max HP = 10 => 60. Retaliation: enemy attack (10) mitigated by defense
+    // (5) via 100/(100+5): round(10 * 100/105) = 10 => 50.
+    expect(turn1.player.health).toBe(50);
     expect(turn1.player.activeEffects.filter((effect) => effect.type === 'hot')).toHaveLength(1);
 
     const turn2 = resolveBattleTurn(turn1, 'quick-jab');
@@ -269,8 +301,9 @@ describe('effect simulation', () => {
     // Sacred Mend: heals 25% max HP, procChance 20 — guaranteed by the mocked roll.
     const next = resolveBattleTurn(state, 'sacred-mend');
 
-    // Heal 25 (25% of 100) => 75. Retaliation: enemy attack (10) - defense (5) = 5 => 70.
-    expect(next.player.health).toBe(70);
+    // Heal 25 (25% of 100) => 75. Retaliation: enemy attack (10) mitigated by defense (5) via
+    // 100/(100+5): round(10 * 100/105) = 10 => 65.
+    expect(next.player.health).toBe(65);
     expect(next.log.some((entry) => entry.includes('restores 25 HP'))).toBe(true);
   });
 
@@ -355,6 +388,140 @@ describe('stat allocation', () => {
     const onAttack = allocateStatPoint(state, 'attack');
     const movedToDefense = allocateStatPoint(deallocateStatPoint(onAttack, 'attack'), 'defense');
 
-    expect(movedToDefense.statAllocation).toEqual({ attack: 0, defense: 1, maxHealth: 0, critChance: 0 });
+    expect(movedToDefense.statAllocation).toEqual({ attack: 0, defense: 1, maxHealth: 0, critChance: 0, attackSpeed: 0 });
+  });
+});
+
+describe('isPassiveSkill', () => {
+  it('classifies buff-only skills as passive and anything that damages/heals/debuffs/dots as not', () => {
+    const ironSkin = starterSkills.find((skill) => skill.id === 'iron-skin')!;
+    const quickJab = starterSkills.find((skill) => skill.id === 'quick-jab')!;
+
+    expect(isPassiveSkill(ironSkin)).toBe(true);
+    expect(isPassiveSkill(quickJab)).toBe(false);
+  });
+});
+
+describe('attack speed bonus hits', () => {
+  it('rolls extra hits from attack speed, each independently mitigated, and logs a multi-hit line', () => {
+    const base = withoutLeveling(createInitialBattleState());
+    const state: BattleState = {
+      ...base,
+      statAllocation: { ...base.statAllocation, attackSpeed: 50 }, // 50 * 0.6 = 30% bonus-hit chance
+    };
+
+    // Sequence: bonus-hit roll #1 succeeds (0.1 < 30), bonus-hit roll #2 fails (50 >= 15, the
+    // decayed chance), then two non-crit rolls (50 >= base 5% crit chance) for the two hits.
+    vi.spyOn(Math, 'random')
+      .mockReturnValueOnce(0.1)
+      .mockReturnValueOnce(0.5)
+      .mockReturnValueOnce(0.5)
+      .mockReturnValueOnce(0.5);
+
+    const next = resolveBattleTurn(state, 'quick-jab');
+
+    expect(state.enemy.health - next.enemy.health).toBe(36);
+    expect(next.log[0]).toBe('Quick Jab strikes 2 times for 36 damage total.');
+  });
+
+  it('never rolls a bonus hit with the default (unallocated) attack speed', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0); // the most favorable possible roll for a bonus hit
+    const state = withoutLeveling(createInitialBattleState());
+    const next = resolveBattleTurn(state, 'quick-jab');
+
+    expect(next.log[0]).not.toContain('strikes');
+  });
+});
+
+describe('crit/speed buff effects (formerly inert "utility" type)', () => {
+  it('applies a passive crit_chance_buff so a roll between the base and buffed chance now crits', () => {
+    const base = withoutLeveling(createInitialBattleState(['sure-step'])); // +3% crit chance, passive
+    expect(base.player.activeEffects).toEqual([
+      { type: 'crit_chance_buff', magnitude: 3, remainingTicks: Number.POSITIVE_INFINITY, label: expect.any(String) },
+    ]);
+
+    // 7% roll: below the buffed 5+3=8% crit chance, above the unbuffed base 5% — only crits
+    // because the passive is actually applied to this turn's crit roll.
+    vi.spyOn(Math, 'random').mockReturnValue(0.07);
+    const next = resolveBattleTurn(base, 'quick-jab');
+    expect(next.log[0]).toContain('critical hit');
+  });
+
+  it('applies a proc-based crit_multiplier_buff to a crit landed the same turn it procs', () => {
+    const base = withoutLeveling(createInitialBattleState());
+    vi.spyOn(Math, 'random')
+      .mockReturnValueOnce(0.1) // Storm Pulse's own 20% proc succeeds (10 < 20)
+      .mockReturnValueOnce(0.5) // bonus-hit roll: irrelevant, base attack speed is 0
+      .mockReturnValueOnce(0.01); // crit roll succeeds (1 < 5% base crit chance)
+    const next = resolveBattleTurn(base, 'storm-pulse');
+
+    expect(next.log[0]).toContain('critical hit');
+    expect(next.log.some((entry) => entry.includes('crit multiplier') && entry.includes('triggers!'))).toBe(true);
+  });
+
+  it('applies a passive attack_speed_buff that can roll its own bonus hits', () => {
+    const base = withoutLeveling(createInitialBattleState(['keen-eye'])); // +3% attack speed, passive
+    expect(base.player.activeEffects).toEqual([
+      { type: 'attack_speed_buff', magnitude: 3, remainingTicks: Number.POSITIVE_INFINITY, label: expect.any(String) },
+    ]);
+
+    vi.spyOn(Math, 'random').mockReturnValueOnce(0.02).mockReturnValue(0.5); // 2 < 3% -> one bonus hit
+    const next = resolveBattleTurn(base, 'quick-jab');
+    expect(next.log[0]).toContain('strikes 2 times');
+  });
+});
+
+describe('passive skill auto-apply', () => {
+  it('seeds an equipped passive skill\'s buff into player.activeEffects at battle creation', () => {
+    const state = createInitialBattleState(['iron-skin']);
+
+    expect(state.player.activeEffects).toEqual([
+      { type: 'defense_buff', magnitude: 8, remainingTicks: Number.POSITIVE_INFINITY, label: expect.any(String) },
+    ]);
+  });
+
+  it('does not seed anything for a non-passive equipped skill', () => {
+    const state = createInitialBattleState(['quick-jab']);
+    expect(state.player.activeEffects).toEqual([]);
+  });
+
+  it('reseeds the passive buff when starting the next wave', () => {
+    const state = createInitialBattleState(['iron-skin']);
+    const won = { ...state, enemy: { ...state.enemy, health: 0 } };
+    const next = startNextWave(won);
+
+    expect(next.player.activeEffects).toEqual([
+      { type: 'defense_buff', magnitude: 8, remainingTicks: Number.POSITIVE_INFINITY, label: expect.any(String) },
+    ]);
+  });
+
+  it('reseeds the passive buff when retreating and retrying', () => {
+    const state = createInitialBattleState(['iron-skin']);
+    const defeated = { ...state, player: { ...state.player, health: 0 } };
+    const next = retreatAndRetry(defeated);
+
+    expect(next.player.activeEffects).toEqual([
+      { type: 'defense_buff', magnitude: 8, remainingTicks: Number.POSITIVE_INFINITY, label: expect.any(String) },
+    ]);
+  });
+});
+
+describe('log history cap', () => {
+  // The UI only ever shows the first 8 entries (App.tsx's MAX_LOG_ENTRIES), but the underlying
+  // array used to grow forever — over a long auto-battle session this meant an ever-larger array
+  // copied every turn and re-serialized to localStorage on every state change, which is what was
+  // actually behind turns/animations getting gradually sluggish the longer a session ran.
+  it('never lets the log grow past a bounded history, however many turns are resolved', () => {
+    let state = withoutLeveling(createInitialBattleState());
+    for (let i = 0; i < 200; i += 1) {
+      state = resolveBattleTurn(state, 'quick-jab');
+      if (isBattleOver(state)) {
+        state = state.enemy.health === 0 ? startNextWave(state) : retreatAndRetry(state);
+      }
+    }
+
+    expect(state.log.length).toBeLessThanOrEqual(50);
+    // Still keeps the most recent entries — capping trims the tail (oldest), not the head.
+    expect(state.log.some((entry) => entry.startsWith('Encounter started.'))).toBe(false);
   });
 });
